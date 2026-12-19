@@ -25,17 +25,25 @@ Tested on CachyOS (Arch) with GNOME 51, PipeWire 1.6 and WirePlumber 0.5+.
 | File | Install to | What it does |
 |---|---|---|
 | `systemd/c7-volume-pin.service` | `~/.config/systemd/user/` | Sets the C7's hardware `PCM` to 100% and unmuted. It runs at login **and every time the C7 is plugged in**, and retries for up to 60 s. |
-| `wireplumber/51-c7-fix.conf` | `~/.config/wireplumber/wireplumber.conf.d/` | Software volume for the C7 card (`api.alsa.soft-mixer`). PipeWire stops touching the broken hardware volume. Also sets larger buffers and no suspend. |
-| `wireplumber/51-c7-speaker.conf` | same | Turns off hardware volume and mute on the C7 output nodes. |
-| `wireplumber/51-usb-fix.conf` | same | Node-level tuning for the C7 output: soft mixer, no suspend, fixed quantum, locked volume. |
+| `wireplumber/60-ortizan-c7.conf` | `~/.config/wireplumber/wireplumber.conf.d/` | Card: software volume (`api.alsa.soft-mixer`), so PipeWire never touches the broken hardware volume. Output: stable buffering (headroom 8192, period 1024 × 32, quantum 1024, no batch mode) and no suspend or pause when idle. |
 
 With software volume, the C7's hardware stays at 100% (set by the service)
 and the desktop slider works normally.
 
-> **Note:** `51-c7-fix.conf` and `51-usb-fix.conf` overlap. One sets
-> `api.alsa.headroom = 0` and `channelmix.lock-volume = false`, the other
-> `8192` and `true`. They are published exactly as they run on the setup
-> they were tested on. If you see glitches or crackling, try removing one.
+The config is named `60-…` so it loads after any generic `51-*`/`52-*` ALSA
+rules you may have (for example a global `api.alsa.headroom = 0`), and its
+C7 values win.
+
+### Upgrading from the first version
+
+The first version of this repo had three overlapping files that set
+conflicting values (`headroom` 0 vs 8192, `lock-volume` false vs true). They
+are merged into `60-ortizan-c7.conf`, which keeps the values that were
+actually in effect. Remove the old ones:
+
+```bash
+rm -f ~/.config/wireplumber/wireplumber.conf.d/{51-c7-fix,51-c7-speaker,51-usb-fix}.conf
+```
 
 ## Install
 
@@ -83,6 +91,6 @@ journal, and the hardware volume should be back at 100%.
 ```bash
 systemctl --user disable --now c7-volume-pin.service
 rm ~/.config/systemd/user/c7-volume-pin.service
-rm ~/.config/wireplumber/wireplumber.conf.d/{51-c7-fix,51-c7-speaker,51-usb-fix}.conf
+rm ~/.config/wireplumber/wireplumber.conf.d/60-ortizan-c7.conf
 systemctl --user daemon-reload && systemctl --user restart wireplumber
 ```
