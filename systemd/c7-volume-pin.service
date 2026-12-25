@@ -1,11 +1,14 @@
 [Unit]
-Description=Restore Ortizan C7 PCM
-# Run whenever the C7 USB DAC appears (boot, replug, re-enumeration), not just at login.
-After=pipewire.service wireplumber.service dev-snd-by\x2did-usb\x2dSZONE_C7_usb_audio_20240423\x2d00.device
+Description=Keep Ortizan C7 hardware volume at 100%
+# Start whenever the C7 appears (boot, login, replug); stop when it's unplugged.
+BindsTo=dev-snd-by\x2did-usb\x2dSZONE_C7_usb_audio_20240423\x2d00.device
+After=dev-snd-by\x2did-usb\x2dSZONE_C7_usb_audio_20240423\x2d00.device pipewire.service wireplumber.service
 
 [Service]
-Type=oneshot
-ExecStart=/bin/bash -c 'for i in {1..60}; do amixer -c audio sset PCM 100%% unmute && exit 0; sleep 1; done; exit 1'
+Type=simple
+ExecStart=%h/.local/bin/c7-volume-pin
+Restart=on-failure
+RestartSec=2
 
 [Install]
 WantedBy=default.target

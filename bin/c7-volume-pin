@@ -1,0 +1,31 @@
+#!/bin/bash
+# Keep the Ortizan C7 (SZONE C7 usb audio) hardware PCM volume at 100%.
+# PipeWire uses software volume for the C7 (see 60-ortizan-c7.conf), so the
+# hardware control should never move. Something (a session switch, a mixer
+# app, the device's power-on default) can still drop it to 0 = silence, so
+# watch for changes and put it back.
+CARD="${C7_CARD:-audio}"
+
+pcm() { amixer -c "$CARD" sget PCM 2>/dev/null | grep -oP 'Playback \K[0-9]+' | head -1; }
+max() { amixer -c "$CARD" sget PCM 2>/dev/null | grep -oP 'Limits: Playback \d+ - \K[0-9]+'; }
+pin() { amixer -c "$CARD" -q sset PCM 100% unmute; }
+
+# Wait for the card (it can be slow to enumerate behind a hub).
+for _ in $(seq 60); do [ -n "$(pcm)" ] && break; sleep 1; done
+[ -n "$(pcm)" ] || { echo "C7 card '$CARD' not found"; exit 1; }
+
+MAX=$(max)
+pin && echo "C7 PCM set to 100%"
+
+# React to every change of the PCM control.
+alsactl monitor "hw:$CARD" | while read -r line; do
+    case "$line" in
+        *"PCM Playback"*)
+            cur=$(pcm)
+            if [ -n "$cur" ] && [ "$cur" != "$MAX" ]; then
+                echo "C7 PCM changed to $cur/$MAX, restoring 100%"
+                pin
+            fi
+            ;;
+    esac
+done

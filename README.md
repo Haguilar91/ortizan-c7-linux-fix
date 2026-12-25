@@ -19,16 +19,20 @@ Tested on CachyOS (Arch) with GNOME 51, PipeWire 1.6 and WirePlumber 0.5+.
 3. **Slow to appear at boot.** Behind a USB hub, the C7 can take more
    than 30 seconds to show up. A one-shot fix that runs at login then
    gives up with `Invalid card number 'audio'`.
+4. **It can drop back to 0 later.** Setting it once isn't enough. Switching
+   desktop sessions (seen when logging into COSMIC and then GNOME) put the
+   hardware volume back to 0 after the one-time fix had already run.
 
 ## The fix
 
 | File | Install to | What it does |
 |---|---|---|
-| `systemd/c7-volume-pin.service` | `~/.config/systemd/user/` | Sets the C7's hardware `PCM` to 100% and unmuted. It runs at login **and every time the C7 is plugged in**, and retries for up to 60 s. |
+| `bin/c7-volume-pin` | `~/.local/bin/` | Sets the C7's hardware `PCM` to 100% and unmuted, then **keeps watching it** (`alsactl monitor`) and restores 100% whenever anything changes it. It waits up to 60 s for the card to appear. |
+| `systemd/c7-volume-pin.service` | `~/.config/systemd/user/` | Runs the watcher while the C7 is connected: it starts at login **and whenever the C7 is plugged in**, and stops when it's unplugged. |
 | `wireplumber/60-ortizan-c7.conf` | `~/.config/wireplumber/wireplumber.conf.d/` | Card: software volume (`api.alsa.soft-mixer`), so PipeWire never touches the broken hardware volume. Output: stable buffering (headroom 8192, period 1024 × 32, quantum 1024, no batch mode) and no suspend or pause when idle. |
 
-With software volume, the C7's hardware stays at 100% (set by the service)
-and the desktop slider works normally.
+With software volume, the C7's hardware stays at 100% (held there by the
+watcher) and the desktop slider works normally.
 
 The config is named `60-…` so it loads after any generic `51-*`/`52-*` ALSA
 rules you may have (for example a global `api.alsa.headroom = 0`), and its
@@ -48,7 +52,8 @@ rm -f ~/.config/wireplumber/wireplumber.conf.d/{51-c7-fix,51-c7-speaker,51-usb-f
 ## Install
 
 ```bash
-mkdir -p ~/.config/systemd/user ~/.config/wireplumber/wireplumber.conf.d
+mkdir -p ~/.local/bin ~/.config/systemd/user ~/.config/wireplumber/wireplumber.conf.d
+install -m 755 bin/c7-volume-pin ~/.local/bin/
 cp systemd/c7-volume-pin.service ~/.config/systemd/user/
 cp wireplumber/*.conf ~/.config/wireplumber/wireplumber.conf.d/
 systemctl --user daemon-reload
@@ -71,26 +76,29 @@ ls /dev/snd/by-id/
 systemd-escape -p --suffix=device /dev/snd/by-id/usb-SZONE_C7_usb_audio_XXXXXXXX-00
 ```
 
-Put the result into the `After=` and second `WantedBy=` lines of the
-service. If `amixer -c audio` doesn't find the card, check its ID in
-`/proc/asound/cards` and change `-c audio` to match.
+Put the result into the `BindsTo=`, `After=` and second `WantedBy=` lines of
+the service. If the card's ID in `/proc/asound/cards` isn't `audio`, add
+`Environment=C7_CARD=<id>` to the `[Service]` section.
 
 ## Check it works
 
 ```bash
 amixer -c audio sget PCM                        # should show 4096 [100%]
-journalctl --user -u c7-volume-pin -n 5         # "Finished Restore Ortizan C7 PCM"
+systemctl --user is-active c7-volume-pin       # active
+journalctl --user -u c7-volume-pin -n 5         # "C7 PCM set to 100%"
 wpctl status | sed -n '/Sinks:/,/Sources:/p'    # C7 is the default (*) sink
 ```
 
-Unplug and replug the C7. A new "Finished" line should appear in the
-journal, and the hardware volume should be back at 100%.
+To test the watcher, run `amixer -c audio sset PCM 0%`. It should be back
+at 100% within a second, and the journal shows "C7 PCM changed to 0/4096,
+restoring 100%". Unplugging the C7 stops the service, and plugging it back
+in starts it again.
 
 ## Uninstall
 
 ```bash
 systemctl --user disable --now c7-volume-pin.service
-rm ~/.config/systemd/user/c7-volume-pin.service
+rm ~/.config/systemd/user/c7-volume-pin.service ~/.local/bin/c7-volume-pin
 rm ~/.config/wireplumber/wireplumber.conf.d/60-ortizan-c7.conf
 systemctl --user daemon-reload && systemctl --user restart wireplumber
 ```
